@@ -43,6 +43,7 @@ target_sources(
     src/meters.c
     src/pipe.c
     src/program-frames.c
+    src/relay.c
     src/film-filter.c
     src/mosaic-filter.c
     src/vignette-filter.c

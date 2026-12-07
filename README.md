@@ -5,7 +5,7 @@
 - **ライセンス: GPL-2.0-or-later**（[LICENSE](./LICENSE)）。libobs が GPL-2.0-or-later で、そのヘッダのコード（マクロ・`static inline`）がこの DLL に直接含まれるため。StreamSpook 本体とは別のプログラムで、話すのは obs-websocket の JSON だけ
 - **よそから写したもの:** `src/obs-websocket-api.h`（obs-websocket。GPL-2.0-or-later）と `src/third_party/stb_image_write.h`（[stb](https://github.com/nothings/stb) の v1.18。public domain / MIT のどちらかを選べる。本文はファイルの末尾）。どちらも手を入れずにそのまま置く
 - **公開しているのは [Fortyworks/stream-spook-obs-plugin](https://github.com/Fortyworks/stream-spook-obs-plugin)。** リリースごとのスナップショット（1 版 = 1 コミット）で、開発の履歴と PR は入っていない。開発は非公開のリポジトリで行い、版を上げて main へマージすると Actions がタグを打ってミラーへ積む（「9. 公開リポジトリ（ミラー）」）
-- **いま入っているもの:** ポストエフェクト 8 種（古い映画 / 黒澤モード / モザイク / ビネット / グリッチ / 色収差 / カラーグレーディング / レンズのゆがみ）と、オーディオビジュアライザー用の音の取り口（トラックのミックス / ソース 1 つ。「3. オーディオビジュアライザー」）、シーントランジション「StreamSpook: スティンガー」（「4. スティンガー」）、アプリのお絵かきレイヤーの下に敷く配信画面の絵（「5. 配信画面の絵」）
+- **いま入っているもの:** ポストエフェクト 8 種（古い映画 / 黒澤モード / モザイク / ビネット / グリッチ / 色収差 / カラーグレーディング / レンズのゆがみ）と、オーディオビジュアライザー用の音の取り口（トラックのミックス / ソース 1 つ。「3. オーディオビジュアライザー」）、シーントランジション「StreamSpook: スティンガー」（「4. スティンガー」）、アプリのお絵かきレイヤーの下に敷く配信画面の絵（「5. 配信画面の絵」）、同時配信の追加の送り先（「5.5 同時配信の送り先」）
 - **配り方:** Release の zip を StreamSpook 本体が同梱し、アプリの「OBS プラグイン」ページから OBS のユーザー用プラグインフォルダへ入れる。手で入れることもできる（下）
 - **Streamlabs Desktop にも同じ DLL のまま入る。** フィルタと音の取り口はそのまま動き、スティンガーと配信画面の絵は登録しない。obs-websocket が無いので、話すのは自前の名前付きパイプ（「6. Streamlabs Desktop」）
 
@@ -274,6 +274,24 @@ StreamSpook 本体の「お絵かきレイヤー」は、配信者が描いた�
 - **キャンバスの関数は `obs.dll` から名前で引く。** 直に呼ぶと、キャンバスを知らない版の OBS ではこの DLL ごと読み込めなくなる（フィルタも道連れになる）。引けなければメインのキャンバスだけを受ける
 - **Streamlabs Desktop では登録しない**（「6. Streamlabs Desktop」）。`host_info` の `features.frames` が false になる
 
+## 5.5 同時配信の送り先
+
+Twitch に配信しながら、もう 1 か所（YouTube など）へ同じ映像を送る。OBS 本体の配信の出力は 1 本だけで送り先を増やせないので、RTMP の出力（`rtmp_output` + `rtmp_custom`）をもう 1 本作り、**メインの配信のエンコーダーをそのまま付ける**。エンコードは 1 回のままで、上りの帯域だけ 2 本ぶん要る。OBS の詳細出力モードの録画が「配信のエンコーダーを使う」でやっているのと同じやり方で、公開 API（`obs_output_get_video_encoder2` / `obs_output_set_video_encoder` ほか）だけで組んでいる。
+
+| 種類 | 名前 | 中身 |
+|---|---|---|
+| 要求 | `relay_arm` | `{ server, key, track? }` → `{ armed, active, reason? }`。送り先を覚える。メインの配信が始まったら一緒に始め、止まったら一緒に止める。すでに配信中ならその場で始める。止まっている送り先にもう一度呼ぶと始め直す。`server` は `rtmp://` か `rtmps://`、`track` はメインの何番目の映像エンコーダーか（拡張配信の段。0..5、省くと 0） |
+| 要求 | `relay_disarm` | `{}` → `{}`。止めて、覚えた送り先を忘れる |
+| 要求 | `relay_status` | `{}` → `{ armed, main_active, active, reconnecting, bytes, frames, dropped, congestion, code, error, reason?, track, tracks: [{ index, width, height, codec, bitrate }] }`。`tracks` はメインが配信しているあいだの映像エンコーダーの一覧 |
+
+- **`reason`** は始められなかった・止まった理由。`not_streaming` / `no_track` / `no_audio` / `start_failed` / `main_stopped`（メインと一緒に止めた）/ `disarmed` / `bad_request`、送り先の出力が止まったときは OBS の終了コードから `bad_path` / `connect_failed` / `invalid_stream` / `disconnected` / `unsupported` / `no_space` / `encode_error` / `error`。`code` はその終了コード（`OBS_OUTPUT_*`）、`error` は OBS が付けた文
+- **ストリームキーは持ち続けない。** メモリにだけ置き、ファイルにもログにも書かない（忘れるときは 0 で埋める）。OBS を再起動したら忘れるので、本体はつないだら `relay_arm` を呼び直す（本体は OS の保管庫に置いている）
+- **メインの出力と配信の開始 / 停止は obs-frontend-api から取る。** `obs_frontend_get_streaming_output`（拡張配信のときは multitrack の出力が返る）と、配信のイベント（開始で始め、停止しかけたら止める）。**`obs-frontend-api.dll` から名前で引く**（リンクすると、フロントエンドの無いところ＝ Streamlabs Desktop・smoke で DLL ごと読み込めなくなり、フィルタも道連れになる）。引けなければ要求を足さず、`host_info` の `features.relay` が false
+- **出力はエンコーダーを強く握る**（libobs 30 から `obs_output_set_video_encoder2` が参照を取る）ので、メインが先に畳まれても使い終えたエンコーダーが消えることはない。それでも止め遅れないよう、配信が止まりかけた時点（`STREAMING_STOPPING`）で止め、0.5 秒おきの見回りでも「メインが止まっているのに送っている」を止める
+- **錠の順番。** `obs_output_start` / `obs_output_stop` はその場で `stop` のシグナルを出すことがあり、その受け手が錠を取るので、錠を持ったまま始めない・止めない。止めた出力は送り終える（active が落ちる）まで返さず、見回りで返す
+- **smoke ではフロントエンドが無いので、`features.relay` が false になり、要求を足さないことだけを見る。** 実際に送れるかは OBS を起動して確かめる（テスト用の RTMP の受け口か、YouTube の限定公開のストリームキー）
+- **Streamlabs Desktop では登録しない**（obs-frontend-api が無い）
+
 ## 6. Streamlabs Desktop
 
 Streamlabs Desktop は libobs を独自にフォークして使っている（obs-studio-node。いまは `32.1.1sl12`）。このプラグインは**同じ DLL のまま**そちらにも入る。
@@ -285,6 +303,7 @@ Streamlabs Desktop は libobs を独自にフォークして使っている（ob
 | 音量メーター（`meters_*`） | Streamlabs のためにある（下） |
 | スティンガー | **登録しない** |
 | 配信画面の絵（`frame_*`） | **登録しない** |
+| 同時配信の送り先（`relay_*`） | **登録しない**（obs-frontend-api が無い） |
 
 ### 置き場所
 
@@ -327,7 +346,7 @@ Streamlabs Desktop には obs-websocket が入っていないので、**Streamla
 
 | 種類 | 名前 | 中身 |
 |---|---|---|
-| 要求 | `host_info` | → `{ version, host: "obs" \| "streamlabs", libobs, features: { stinger, meters, spectrum, frames } }`。アプリはつないだら最初にこれを聞いて、使えないもの（Streamlabs のスティンガー・配信画面の絵）を出さない |
+| 要求 | `host_info` | → `{ version, host: "obs" \| "streamlabs", libobs, features: { stinger, meters, spectrum, frames, relay } }`。アプリはつないだら最初にこれを聞いて、使えないもの（Streamlabs のスティンガー・配信画面の絵）を出さない |
 | 要求 | `meters_subscribe` | `{ keys: [{ key: "input-<uuid>" }] }` → `{ active, rejected }`。鍵と期限（6 秒）の扱いは `spectrum_subscribe` と同じ |
 | 要求 | `meters_unsubscribe` | `{ keys: [{ key }] }` → `{}` |
 | イベント | `meters` | `{ inputs: [{ k, levels: [{ m, p, i }] }] }`。毎秒 20 回（obs-websocket の `InputVolumeMeters` と同じ 50ms おき）。`levels` はチャンネルごと、値は倍率（0..1）で、`m` = magnitude（RMS）・`p` = peak・`i` = フェーダーを通る前の peak。新しい値が届いた取り口だけを載せる |
@@ -353,6 +372,7 @@ src/
   stinger-transition.{h,c} シーントランジション「スティンガー」（ブラウザソースを重ねる）
   meters.{h,c}        音量メーター（Streamlabs Desktop 向け。vendor の要求・購読・期限）
   program-frames.{h,c} 配信画面の絵を小さな JPEG にして渡す（お絵かきレイヤーの下敷き。vendor の要求・購読・期限）
+  relay.{h,c}         同時配信の追加の送り先（メインのエンコーダーを使い回す RTMP の出力。vendor の要求）
   third_party/stb_image_write.{h,c} JPEG の符号化（stb の写し。.c は実体を 1 回組むだけ）
   host.{h,c}          読み込まれた先が OBS か Streamlabs Desktop かを見分ける
   vendor.{h,c}        アプリと話す口をまとめる（obs-websocket の vendor と、Streamlabs ではパイプ）

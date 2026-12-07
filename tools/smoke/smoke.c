@@ -1177,6 +1177,10 @@ static void test_host_info(void)
 		check(frames, "host_info: frames on OBS");
 #endif
 	}
+	/* 同時配信の送り先は obs-frontend-api.dll から名前で引く。smoke にはフロントエンドが
+	 * 無いので、引けなくても DLL ごと落ちずに「使えない」と答えることを見る（要求を足して
+	 * いないことは、上の要求の数の突き合わせが見る） */
+	check(features && !obs_data_get_bool(features, "relay"), "host_info: no relay without the frontend");
 	check(features && obs_data_get_bool(features, "meters") && obs_data_get_bool(features, "spectrum"),
 	      "host_info: meters and spectrum");
 	if (features)
